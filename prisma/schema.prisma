@@ -1,0 +1,170 @@
+// SEO audit engine — data model (scoped subset of spec §35)
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// --- Multi-tenancy (lightweight) --------------------------------------------
+
+model Organization {
+  id        String    @id @default(cuid())
+  name      String
+  createdAt DateTime  @default(now())
+  websites  Website[]
+}
+
+// --- Websites ----------------------------------------------------------------
+
+model Website {
+  id             String   @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name           String
+  url            String // canonical start URL, e.g. https://example.com
+  verified       Boolean  @default(false)
+  verifyToken    String   @default(cuid())
+  maxPages       Int      @default(30)
+
+  createdAt      DateTime @default(now())
+  crawls         Crawl[]
+
+  @@index([organizationId])
+}
+
+// --- Crawls ------------------------------------------------------------------
+
+// status values: QUEUED | RUNNING | COMPLETED | FAILED (SQLite has no enums)
+model Crawl {
+  id           String      @id @default(cuid())
+  websiteId    String
+  website      Website     @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  status       String      @default("QUEUED") // CrawlStatus
+  startedAt    DateTime    @default(now())
+  finishedAt   DateTime?
+  error        String?
+
+  // summary metrics
+  pagesCrawled Int         @default(0)
+  score        Int         @default(0) // 0-100 health score
+  robotsTxt    String?
+  sitemapFound Boolean     @default(false)
+  sitemapUrls  Int         @default(0)
+
+  pages        Page[]
+  issues       Issue[]
+  recommendations Recommendation[]
+  keywords     Keyword[]
+
+  @@index([websiteId])
+}
+
+// --- Pages -------------------------------------------------------------------
+
+model Page {
+  id            String  @id @default(cuid())
+  crawlId       String
+  crawl         Crawl   @relation(fields: [crawlId], references: [id], onDelete: Cascade)
+
+  url           String
+  statusCode    Int
+  contentType   String?
+  depth         Int     @default(0)
+  responseMs    Int     @default(0)
+  redirectedTo  String?
+
+  // parsed metadata
+  title         String?
+  titleLength   Int      @default(0)
+  metaDescription String?
+  metaDescLength Int     @default(0)
+  canonical     String?
+  metaRobots    String?
+  h1Count       Int      @default(0)
+  h2Count       Int      @default(0)
+  wordCount     Int      @default(0)
+  imagesTotal   Int      @default(0)
+  imagesNoAlt   Int      @default(0)
+  internalLinks Int      @default(0)
+  externalLinks Int      @default(0)
+  hasViewport   Boolean  @default(false)
+  hasOpenGraph  Boolean  @default(false)
+  hasStructuredData Boolean @default(false)
+  structuredDataTypes String? // comma-separated
+
+  issues        Issue[]
+
+  @@index([crawlId])
+}
+
+// --- Issues ------------------------------------------------------------------
+
+model Issue {
+  id          String  @id @default(cuid())
+  crawlId     String
+  crawl       Crawl   @relation(fields: [crawlId], references: [id], onDelete: Cascade)
+  pageId      String?
+  page        Page?   @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  ruleId      String   // e.g. "missing-title"
+  category    String   // crawlability | indexability | metadata | performance | structured-data | links | content
+  severity    String   // critical | high | medium | low | info
+  title       String
+  detail      String
+  pageUrl     String?
+
+  @@index([crawlId])
+  @@index([ruleId])
+}
+
+// --- Recommendations ---------------------------------------------------------
+
+model Recommendation {
+  id          String  @id @default(cuid())
+  crawlId     String
+  crawl       Crawl   @relation(fields: [crawlId], references: [id], onDelete: Cascade)
+
+  ruleId      String
+  title       String
+  description String
+  category    String
+  severity    String
+  affectedPages Int    @default(0)
+
+  // prioritization (spec §21.3): Impact × Confidence × BusinessValue ÷ Effort
+  impact       Int    @default(3) // 1-5
+  confidence   Int    @default(3) // 1-5
+  businessValue Int   @default(3) // 1-5
+  effort       Int    @default(3) // 1-5
+  priority     Float  @default(0)
+
+  recommendedFix String
+  status       String @default("open") // open | in_progress | done | dismissed
+
+  @@index([crawlId])
+}
+
+// --- Keywords (spec §11.1) ---------------------------------------------------
+
+model Keyword {
+  id          String  @id @default(cuid())
+  crawlId     String
+  crawl       Crawl   @relation(fields: [crawlId], references: [id], onDelete: Cascade)
+
+  term        String
+  type        String  // seed | long-tail | question
+  intent      String  // informational | commercial | transactional | navigational
+  volume      Int     @default(0) // estimated monthly searches
+  difficulty  Int     @default(0) // 1-100
+  cpc         Float   @default(0)
+  competition String  @default("low") // low | medium | high
+  opportunity Float   @default(0)
+  sourceUrl   String?
+
+  @@index([crawlId])
+}
